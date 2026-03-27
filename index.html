@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>BabylonXR – Meta Quest Pro</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a12; }
+    #renderCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #0a0a12;
+      color: #c8b4ff;
+      font-family: 'Courier New', monospace;
+      font-size: 1.2rem;
+      gap: 1rem;
+      z-index: 10;
+      transition: opacity 0.5s;
+    }
+    #loading .dot-anim::after {
+      content: '';
+      animation: dots 1.5s steps(4, end) infinite;
+    }
+    @keyframes dots {
+      0%   { content: ''; }
+      25%  { content: '.'; }
+      50%  { content: '..'; }
+      75%  { content: '...'; }
+    }
+    #loading .glow {
+      font-size: 2rem;
+      color: #a07fff;
+      text-shadow: 0 0 30px #7c4dff88;
+      letter-spacing: 0.3em;
+    }
+  </style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="glow">◈ BABYLON XR</div>
+  <div class="dot-anim">Carregando cena</div>
+</div>
+
+<canvas id="renderCanvas"></canvas>
+
+<!-- Babylon.js CDN -->
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+
+<script>
+(async function () {
+  const canvas = document.getElementById("renderCanvas");
+  const engine = new BABYLON.Engine(canvas, true, {
+    preserveDrawingBuffer: true,
+    stencil: true,
+    xrCompatible: true
+  });
+
+  // ── CENA ──────────────────────────────────────────────────────────────────
+  const scene = new BABYLON.Scene(engine);
+  scene.clearColor = new BABYLON.Color4(0.04, 0.04, 0.08, 1);
+
+  // ── CÂMERA (para desktop; XR usa a própria câmera do headset) ────────────
+  const camera = new BABYLON.ArcRotateCamera(
+    "cam", -Math.PI / 2, Math.PI / 3, 10, BABYLON.Vector3.Zero(), scene
+  );
+  camera.attachControl(canvas, true);
+  camera.lowerRadiusLimit = 3;
+  camera.upperRadiusLimit = 20;
+
+  // ── ILUMINAÇÃO ────────────────────────────────────────────────────────────
+  const hemi = new BABYLON.HemisphericLight(
+    "hemi", new BABYLON.Vector3(0, 1, 0), scene
+  );
+  hemi.intensity = 0.4;
+  hemi.groundColor = new BABYLON.Color3(0.1, 0.05, 0.2);
+
+  const point = new BABYLON.PointLight(
+    "point", new BABYLON.Vector3(0, 3, 0), scene
+  );
+  point.intensity = 1.2;
+  point.diffuse = new BABYLON.Color3(0.6, 0.4, 1.0);
+  point.specular = new BABYLON.Color3(1, 1, 1);
+
+  // ── MATERIAIS ─────────────────────────────────────────────────────────────
+  function glowMat(name, r, g, b) {
+    const mat = new BABYLON.StandardMaterial(name, scene);
+    mat.diffuseColor = new BABYLON.Color3(r, g, b);
+    mat.emissiveColor = new BABYLON.Color3(r * 0.3, g * 0.3, b * 0.3);
+    mat.specularColor = new BABYLON.Color3(1, 1, 1);
+    mat.specularPower = 64;
+    return mat;
+  }
+
+  // ── OBJETOS ───────────────────────────────────────────────────────────────
+
+  // Esfera central
+  const sphere = BABYLON.MeshBuilder.CreateSphere("sphere", { diameter: 1.2, segments: 32 }, scene);
+  sphere.material = glowMat("matSphere", 0.5, 0.3, 1.0);
+
+  // Torus ao redor
+  const torus = BABYLON.MeshBuilder.CreateTorus("torus", { diameter: 2.5, thickness: 0.12, tessellation: 64 }, scene);
+  torus.material = glowMat("matTorus", 0.3, 0.8, 1.0);
+
+  // Cubos orbitando
+  const cubeColors = [
+    [1.0, 0.4, 0.6],
+    [0.4, 1.0, 0.6],
+    [1.0, 0.8, 0.2],
+    [0.4, 0.6, 1.0],
+  ];
+  const cubes = cubeColors.map(([r, g, b], i) => {
+    const box = BABYLON.MeshBuilder.CreateBox(`cube${i}`, { size: 0.35 }, scene);
+    box.material = glowMat(`matCube${i}`, r, g, b);
+    return box;
+  });
+
+  // Plano de chão (grade)
+  const ground = BABYLON.MeshBuilder.CreateGround("ground", { width: 20, height: 20, subdivisions: 20 }, scene);
+  const groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+  groundMat.wireframe = true;
+  groundMat.emissiveColor = new BABYLON.Color3(0.1, 0.05, 0.3);
+  ground.material = groundMat;
+  ground.position.y = -2.5;
+
+  // ── GLOW LAYER ────────────────────────────────────────────────────────────
+  const gl = new BABYLON.GlowLayer("glow", scene);
+  gl.intensity = 0.8;
+
+  // ── ANIMAÇÃO ──────────────────────────────────────────────────────────────
+  let t = 0;
+  scene.registerBeforeRender(() => {
+    t += engine.getDeltaTime() * 0.001;
+
+    // Esfera pulsa
+    const pulse = 1 + 0.05 * Math.sin(t * 2);
+    sphere.scaling.setAll(pulse);
+
+    // Torus gira
+    torus.rotation.x = t * 0.4;
+    torus.rotation.z = t * 0.25;
+
+    // Cubos orbitam
+    cubes.forEach((cube, i) => {
+      const angle = t * 0.8 + (i * Math.PI / 2);
+      const radius = 2.2;
+      const height = Math.sin(t * 1.2 + i) * 0.5;
+      cube.position.set(
+        Math.cos(angle) * radius,
+        height,
+        Math.sin(angle) * radius
+      );
+      cube.rotation.x = t * (0.5 + i * 0.1);
+      cube.rotation.y = t * (0.3 + i * 0.15);
+    });
+
+    // Luz pulsa em cor
+    const hue = (Math.sin(t * 0.5) + 1) / 2;
+    point.diffuse = new BABYLON.Color3(0.4 + hue * 0.6, 0.3, 1 - hue * 0.5);
+  });
+
+  // ── WEBXR (Meta Quest Pro) ────────────────────────────────────────────────
+  let xrHelper = null;
+  try {
+    xrHelper = await scene.createDefaultXRExperienceAsync({
+      floorMeshes: [ground],
+      uiOptions: {
+        sessionMode: "immersive-vr",
+        referenceSpaceType: "local-floor",
+      },
+      optionalFeatures: true,
+    });
+    console.log("✅ WebXR inicializado com sucesso");
+  } catch (e) {
+    console.warn("⚠️ WebXR não disponível neste dispositivo:", e.message);
+  }
+
+  // ── RENDER LOOP ───────────────────────────────────────────────────────────
+  engine.runRenderLoop(() => scene.render());
+  window.addEventListener("resize", () => engine.resize());
+
+  // Esconde tela de loading
+  const loadingEl = document.getElementById("loading");
+  scene.executeWhenReady(() => {
+    loadingEl.style.opacity = "0";
+    setTimeout(() => loadingEl.style.display = "none", 500);
+  });
+})();
+</script>
+</body>
+</html>
